@@ -1,0 +1,27 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-22.04
+    container: barichello/godot-ci:4.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates ~/.config/godot build
+          cp -r /root/.local/share/godot/export_templates/. ~/.local/share/godot/export_templates/
+          cp -r /root/.config/godot/. ~/.config/godot/
+      - name: Check game code
+        run: |
+          godot --headless --editor --quit || true
+          godot --headless --quit-after 100 > check.log 2>&1 || true
+          cat check.log
+          ! grep -E "SCRIPT ERROR|Parse Error" check.log
+      - name: Export
+        run: |
+          godot --headless --verbose --export-debug "Android" build/WSFC.apk
+          test -s build/WSFC.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WSFC-apk
+          path: build/WSFC.apk
