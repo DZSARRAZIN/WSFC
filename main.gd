@@ -20,6 +20,18 @@ var stick_id = -1
 var stick_origin = Vector2.ZERO
 var stick = Vector2.ZERO
 const LABELS = ["PASSE", "TIR", "DRIBBLE", "TACLE", "PROF."]
+const POWERS = [["SIROCCO", "GRIFFE", "TOUAREG"], ["TGV", "ROULETTE", "CANON"]]
+const NEED = [2, 4, 7]  # points de performance
+const CELEBS = [["PAS DU FENNEC", "SAHARA", "ALAOUI"], ["CHARO", "CAFE-CREME", "BANLIEUE"]]
+var points = [0, 0]
+var used = [[false, false, false], [false, false, false]]
+var celeb_t = 0.0
+var celeb_team = 0
+var celeb_kind = -1
+var scorer = null
+var last_kicker = null
+var air = 0.0
+var super_t = 0.0
 var stadium = 0  # 0 = Alger, 1 = Paris
 var decor: Node3D
 var ring: MeshInstance3D
@@ -62,34 +74,107 @@ func limb(parent, pos, r, h, color):
 	part(pivot, capsule(r, h), Vector3(0, -h / 2, 0), color)
 	return pivot
 
+func cyl(top, bottom, h):
+	var m = CylinderMesh.new()
+	m.top_radius = top
+	m.bottom_radius = bottom
+	m.height = h
+	m.radial_segments = 10
+	m.rings = 1
+	return m
+
+func joint(parent, pos):
+	var n = Node3D.new()
+	n.position = pos
+	parent.add_child(n)
+	return n
+
 func make_player(team, i):
 	var root = Node3D.new()
 	add_child(root)
+	root.scale = Vector3.ONE * 1.15
 	var shirt = Color("14532d") if team == 0 else Color("14213d")
-	var shorts = shirt
+	var pants = shirt
 	if i == 0:
 		shirt = Color("e8e8e8") if team == 0 else Color("222222")
 	var skin = [Color("c68b62"), Color("8d5a3b"), Color("e0ac86")][(i + team) % 3]
-	part(root, capsule(0.3, 0.8), Vector3(0, 1.25, 0), shirt)
-	part(root, sphere(0.23), Vector3(0, 1.85, 0), skin)
-	part(root, sphere(0.22), Vector3(0, 1.93, 0.05), Color("1b120c"))
-	box(root, Vector3(0.52, 0.25, 0.32), Vector3(0, 0.9, 0), shorts)
-	for z in [-0.29, 0.29]:
-		box(root, Vector3(0.4, 0.12, 0.04), Vector3(0, 1.38, z), Color.WHITE)
+	var hair = [Color("1b120c"), Color("3b2313"), Color("0d0d0d")][(i * 2 + team) % 3]
+	var body = joint(root, Vector3(0, 0.95, 0))
+	var torso = part(body, cyl(0.29, 0.2, 0.62), Vector3(0, 0.33, 0), shirt)
+	torso.scale.z = 0.65
+	var hips = part(body, cyl(0.2, 0.19, 0.2), Vector3(0, 0, 0), pants)
+	hips.scale.z = 0.7
+	part(body, cyl(0.07, 0.08, 0.14), Vector3(0, 0.7, 0), skin)
+	var head = part(body, sphere(0.17), Vector3(0, 0.88, 0), skin)
+	head.scale.y = 1.15
+	for x in [-0.06, 0.06]:
+		box(body, Vector3(0.035, 0.025, 0.02), Vector3(x, 0.91, -0.165), Color("111111"))
+	if i % 3 == 0:  # casquette
+		part(body, cyl(0.12, 0.18, 0.1), Vector3(0, 1.04, 0), shirt)
+		box(body, Vector3(0.16, 0.03, 0.14), Vector3(0, 1.0, -0.2), shirt)
+	else:  # cheveux
+		var h = part(body, sphere(0.175), Vector3(0, 0.96, 0.035), hair)
+		h.scale.y = 0.85 if i % 3 == 1 else 1.1
+	if (i + team) % 2 == 0:  # barbe
+		var b = part(body, sphere(0.1), Vector3(0, 0.79, -0.08), hair)
+		b.scale.y = 0.6
+	for z in [-0.195, 0.195]:
+		box(body, Vector3(0.36, 0.07, 0.02), Vector3(0, 0.47, z), Color.WHITE)
 		if team == 1:
-			box(root, Vector3(0.4, 0.06, 0.045), Vector3(0, 1.29, z), Color("d62828"))
+			box(body, Vector3(0.36, 0.035, 0.024), Vector3(0, 0.41, z), Color("d62828"))
+	var num = Label3D.new()
+	num.text = str([1, 4, 5, 8, 10][i])
+	num.font_size = 48
+	num.pixel_size = 0.006
+	num.position = Vector3(0, 0.22, 0.215)
+	body.add_child(num)
 	var limbs = []
-	for s in [-1, 1]:
-		var leg = limb(root, Vector3(0.16 * s, 0.85, 0), 0.13, 0.8, shorts)
-		box(leg, Vector3(0.2, 0.14, 0.36), Vector3(0, -0.78, -0.07), Color("111111"))
-		limbs.append(leg)
-	for s in [-1, 1]:
-		limbs.append(limb(root, Vector3(0.39 * s, 1.55, 0), 0.09, 0.68, shirt))
+	var knees = []
+	var elbows = []
+	for x in [-0.12, 0.12]:
+		var hip = joint(root, Vector3(x, 0.95, 0))
+		part(hip, cyl(0.11, 0.08, 0.46), Vector3(0, -0.22, 0), pants)
+		var knee = joint(hip, Vector3(0, -0.45, 0))
+		part(knee, sphere(0.08), Vector3.ZERO, pants)
+		part(knee, cyl(0.08, 0.055, 0.42), Vector3(0, -0.21, 0), pants)
+		box(knee, Vector3(0.14, 0.11, 0.29), Vector3(0, -0.44, -0.06), Color("f2f2f2") if i % 2 == 0 else Color("111111"))
+		limbs.append(hip)
+		knees.append(knee)
+	for x in [-0.34, 0.34]:
+		var arm = joint(body, Vector3(x, 0.56, 0))
+		part(arm, sphere(0.09), Vector3.ZERO, shirt)
+		part(arm, cyl(0.08, 0.06, 0.32), Vector3(0, -0.16, 0), shirt)
+		var elbow = joint(arm, Vector3(0, -0.31, 0))
+		part(elbow, cyl(0.058, 0.045, 0.28), Vector3(0, -0.14, 0), skin)
+		part(elbow, sphere(0.058), Vector3(0, -0.31, 0), skin)
+		limbs.append(arm)
+		elbows.append(elbow)
 	var homes = [Vector2(0, 18.5), Vector2(-6, 10), Vector2(6, 10), Vector2(-4, 3), Vector2(3, 2)]
 	var d = 1.0 if team == 0 else -1.0
 	var home = Vector3(homes[i].x, 0, homes[i].y * d)
 	root.position = home
-	players.append({"node": root, "team": team, "keeper": i == 0, "home": home, "limbs": limbs, "phase": 0.0, "stun": 0.0})
+	players.append({"node": root, "team": team, "keeper": i == 0, "home": home, "limbs": limbs, "knees": knees, "elbows": elbows, "body": body, "kick": 0.0, "phase": 0.0, "stun": 0.0, "slow": 0.0, "safe": 0.0, "spin": 0.0, "dash": 0.0, "zig": false, "dir": Vector3.ZERO})
+
+# course, attente et frappe
+func pose(p, running, dt):
+	var t = Time.get_ticks_msec() / 1000.0
+	var a = sin(p.phase) if running else 0.0
+	var breath = 0.0 if running else sin(t * 2.5 + p.home.x) * 0.03
+	p.body.rotation = Vector3(-0.22 if running else breath, a * 0.15, 0)
+	p.body.position.y = 0.95 + (abs(cos(p.phase)) * 0.07 if running else breath * 0.3)
+	for k in 2:
+		var side = 1.0 if k == 0 else -1.0
+		var swing = a * side
+		p.limbs[k].rotation = Vector3(swing * 0.85, 0, 0)
+		var lift = max(cos(p.phase) * side, 0.0) if running else 0.0
+		p.knees[k].rotation.x = -(0.15 + lift * 1.3)
+		p.limbs[k + 2].rotation = Vector3(-swing * 0.8, 0, -0.12 * side)
+		p.elbows[k].rotation.x = 1.3 if running else 0.25
+	p.kick -= dt
+	if p.kick > 0:
+		p.limbs[1].rotation.x = 1.4 - p.kick * 4.0
+		p.knees[1].rotation.x = -p.kick * 4.0
+		p.body.rotation.x = 0.15
 
 func _ready():
 	var env = WorldEnvironment.new()
@@ -210,6 +295,22 @@ func draw_hud():
 		return
 	var sec = int(ceil(time_left))
 	text(Vector2(mid, 40), "ALG %d - %d FRA   %d:%02d" % [score[0], score[1], sec / 60, sec % 60], 40)
+	if celeb_t > 0:
+		text(Vector2(mid, 140), "BUT !", 72)
+		if celeb_team == 0 and celeb_kind < 0:
+			for k in 3:
+				hud.draw_rect(menu_rect(k), chalk, false, 4)
+				text(menu_rect(k).get_center(), CELEBS[0][k], 20)
+		else:
+			text(Vector2(mid, 220), CELEBS[celeb_team][celeb_kind], 36)
+			if celeb_team == 0 and celeb_kind == 0:
+				text(Vector2(mid, 280), "ONE, TWO, THREE, VIVA L'ALGERIE !", 30)
+		return
+	for k in 3:
+		var usable = not used[0][k] and points[0] >= NEED[k]
+		hud.draw_arc(power_pos(k), 60, 0, TAU, 40, Color("ffd23f") if usable else Color(1, 1, 1, 0.3), 8 if usable else 3)
+		text(power_pos(k), POWERS[0][k], 20)
+		text(power_pos(k) + Vector2(0, 30), "X" if used[0][k] else "%d/%d" % [min(points[0], NEED[k]), NEED[k]], 16)
 	var o = stick_origin if stick_id >= 0 else Vector2(180, hud.size.y - 180)
 	hud.draw_arc(o, 100, 0, TAU, 48, chalk, 4)
 	hud.draw_circle(o + stick * 100, 40, chalk)
@@ -231,6 +332,11 @@ func _input(e):
 			for i in 3:
 				if menu_rect(i).has_point(e.position):
 					start((3 + i) * 60)
+		elif celeb_t > 0:
+			for k in 3:
+				if celeb_team == 0 and celeb_kind < 0 and menu_rect(k).has_point(e.position):
+					celeb_kind = k
+					celeb_t = 3.5
 		elif e.position.x < hud.size.x * 0.4:
 			stick_id = e.index
 			stick_origin = e.position
@@ -238,11 +344,17 @@ func _input(e):
 			for i in 5:
 				if e.position.distance_to(button_pos(i)) < 90:
 					action(i)
+			for k in 3:
+				if e.position.distance_to(power_pos(k)) < 65:
+					use_power(0, k)
 	elif e is InputEventScreenDrag and e.index == stick_id:
 		stick = ((e.position - stick_origin) / 100.0).limit_length(1.0)
 
 func start(seconds):
 	score = [0, 0]
+	points = [0, 0]
+	used = [[false, false, false], [false, false, false]]
+	celeb_t = 0.0
 	time_left = seconds
 	playing = true
 	kickoff(0)
@@ -250,7 +362,13 @@ func start(seconds):
 func kickoff(team):
 	for p in players:
 		p.node.position = p.home
-		p.stun = 0.0
+		for k in ["stun", "slow", "safe", "spin", "dash"]:
+			p[k] = 0.0
+		p.node.rotation = Vector3(0, 0 if p.team == 0 else PI, 0)
+		for l in p.limbs:
+			l.rotation = Vector3.ZERO
+	air = 0.0
+	super_t = 0.0
 	ball.position = Vector3(0, 0.25, 0)
 	vel = Vector3.ZERO
 	owner_p = players[team * 5 + 4]
@@ -258,6 +376,8 @@ func kickoff(team):
 	human = players[4]
 
 func kick(p, target, power):
+	last_kicker = p
+	p.kick = 0.25
 	var dir = target - ball.position
 	dir.y = 0
 	vel = dir.normalized() * power
@@ -286,6 +406,7 @@ func action(i):
 		var q = mate(human)
 		kick(human, q.node.position, 17.0)
 		human = q
+		points[0] += 1
 	elif i == 1 and has:
 		kick(human, Vector3(randf_range(-GOAL, GOAL) * 1.1, 0, -HL), 26.0)
 	elif i == 4 and has:
@@ -294,10 +415,16 @@ func action(i):
 		human = q
 	elif i == 2 and has:
 		human.node.position += -human.node.global_transform.basis.z * 2.2
+		for q in players:
+			if q.team == 1 and q.node.position.distance_to(human.node.position) < 3:
+				points[0] += 1
+				break
 	elif i == 3 and not has:
-		if owner_p != null and owner_p.team == 1 and human.node.position.distance_to(owner_p.node.position) < 2.2:
+		human.kick = 0.25
+		if owner_p != null and owner_p.team == 1 and owner_p.safe <= 0 and human.node.position.distance_to(owner_p.node.position) < 2.2:
 			owner_p.stun = 0.8
 			owner_p = human
+			points[0] += 2
 		else:
 			var near = human
 			for q in players:
@@ -305,8 +432,119 @@ func action(i):
 					near = q
 			human = near
 
+func power_pos(k):
+	return Vector2(hud.size.x - 390 + k * 150, 110)
+
+func fx(pos, color, r, life):
+	var n = part(self, sphere(r), pos, color)
+	n.material_override.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	n.material_override.albedo_color.a = 0.45
+	get_tree().create_timer(life).timeout.connect(n.queue_free)
+
+func use_power(team, k):
+	if used[team][k] or points[team] < NEED[k]:
+		return
+	var p = human
+	if team == 1:
+		if owner_p == null or owner_p.team != 1:
+			return
+		p = owner_p
+	var has = owner_p == p
+	if (k == 2 or (team == 1 and k == 1)) and not has:
+		return
+	used[team][k] = true
+	var goal_z = -HL if team == 0 else HL
+	var fwd = -p.node.global_transform.basis.z
+	if team == 0 and k == 0:  # Souffle du Sirocco
+		for q in players:
+			if q.team != team and q.node.position.distance_to(p.node.position) < 8:
+				q.slow = 4.0
+		for j in 30:
+			fx(p.node.position + Vector3(randf_range(-4, 4), randf_range(0, 2), randf_range(-4, 4)), Color("d9a55b"), 0.5, 1.5)
+	elif k == 2:  # Tempete Touareg / Canon du Coq
+		var side = -1 if randf() < 0.5 else 1
+		kick(p, Vector3(side * GOAL * 0.8, 0, goal_z), 30.0 if team == 0 else 36.0)
+		super_t = 1.2
+		if team == 0:
+			air = 1.0
+	elif team == 1 and k == 1:  # Roulette de Paname
+		p.safe = 5.0
+		p.spin = 5.0
+	else:  # Griffe du Fennec / Vitesse TGV
+		p.zig = team == 0
+		p.dir = fwd
+		p.dash = 1.2 if p.zig else 2.0
+		if p.zig:
+			p.safe = 1.5
+
+func celebrate(t):
+	celeb_team = t
+	celeb_kind = -1 if t == 0 else randi() % 3
+	celeb_t = 3.0 if t == 0 else 3.5
+	scorer = last_kicker if last_kicker != null and last_kicker.team == t else players[t * 5 + 4]
+	points[t] += 3
+	message = "BUT !"
+	ball.position = Vector3(0, 0.27, -8 if t == 0 else 8)
+	vel = Vector3.ZERO
+	owner_p = null
+	air = 0.0
+	stick = Vector2.ZERO
+
+func animate(dt):
+	var z = -8.0 if celeb_team == 0 else 8.0
+	var w = Time.get_ticks_msec() / 1000.0
+	var beat = sin(w * 9)
+	var i = 0
+	for p in players:
+		if p.team != celeb_team:
+			continue
+		p.body.rotation = Vector3.ZERO
+		p.body.position.y = 0.95
+		for k in 2:
+			p.knees[k].rotation.x = -1.5 if celeb_kind == 1 and celeb_team == 1 and p == scorer else 0.0
+			p.elbows[k].rotation.x = 0.6
+		var n = p.node
+		var pos = Vector3((i - 2) * 1.3, 0, z)
+		var legs = [0.0, 0.0]
+		var arms = [0.0, 0.0]
+		var fwd = [0.0, 0.0]
+		n.rotation = Vector3(0, PI, 0)
+		match celeb_team * 3 + max(celeb_kind, 0):
+			0:  # sauts, bras balances puis doigt au ciel
+				pos.y = abs(beat) * 0.5
+				arms = [2.0 + beat * 0.6, 2.0 - beat * 0.6] if celeb_t > 1.2 else [0.2, 3.0]
+			1:  # frappes de pieds et cape
+				legs = [max(beat, 0.0), max(-beat, 0.0)]
+				arms = [1.3 + beat * 0.3, 1.3 + beat * 0.3]
+			2:  # Alaoui : epaule contre epaule, mains, epaules
+				pos.x = (i - 2) * 0.85
+				pos.y = abs(sin(w * 14)) * 0.12
+				fwd = [1.3 + beat * 0.3, 1.3 + beat * 0.3]
+			3:  # Charo : ailes deployees
+				arms = [1.6 + beat * 0.3, 1.6 + beat * 0.3]
+				pos.z += 2.0 - celeb_t
+			4:  # Cafe-creme : assis sur le ballon
+				if p == scorer:
+					pos = Vector3(0, -0.35, z)
+					legs = [1.5, 1.5]
+					fwd = [0.0, 1.8 + beat * 0.3]
+				else:
+					pos = Vector3((i - 2) * 1.5, 0, z - 1.5)
+					arms = [2.6, 2.6]
+			5:  # Synchro banlieue puis bras croises
+				pos.x += beat * 0.25 * (1 if i % 2 == 0 else -1)
+				fwd = [1.4 + beat * 0.5, 1.4 - beat * 0.5] if celeb_t > 1.2 else [1.2, 1.2]
+		n.position = n.position.lerp(pos, min(dt * 10, 1.0))
+		for k in 2:
+			p.limbs[k].rotation = Vector3(legs[k], 0, 0)
+			p.limbs[k + 2].rotation = Vector3(fwd[k], 0, arms[k] * (-1 if k == 0 else 1))
+		i += 1
+	cam.position = cam.position.lerp(Vector3(0, 6, z + 9), min(4 * dt, 1.0))
+
 func move(p, dir, speed, dt):
 	var n = p.node
+	if p.slow > 0:
+		speed *= 0.4
 	n.position += dir * speed * dt
 	n.position.x = clamp(n.position.x, -HW + 0.6, HW - 0.6)
 	n.position.z = clamp(n.position.z, -HL + 0.6, HL - 0.6)
@@ -315,9 +553,7 @@ func move(p, dir, speed, dt):
 		p.phase += dt * speed * 2.2
 	else:
 		p.phase = 0.0
-	var a = sin(p.phase) * 0.8
-	for k in 4:
-		p.limbs[k].rotation.x = a if k == 0 or k == 3 else -a
+	pose(p, dir.length() > 0.1, dt)
 
 func think(p, chaser, dt):
 	var pos = p.node.position
@@ -334,9 +570,10 @@ func think(p, chaser, dt):
 			kick(p, Vector3(randf_range(-GOAL, GOAL) * 1.2, 0, goal_z), 23.0)
 	elif p == chaser:
 		target = ball.position
-		if owner_p != null and owner_p.team != p.team and pos.distance_to(target) < 1.2 and randf() < dt * 1.2:
+		if owner_p != null and owner_p.team != p.team and owner_p.safe <= 0 and pos.distance_to(target) < 1.2 and randf() < dt * 1.2:
 			owner_p = p
 			cooldown = 0.6
+			points[p.team] += 2
 	else:
 		target.z = clamp(p.home.z * 0.5 + ball.position.z * 0.6, -HL + 3, HL - 3)
 	var d = target - pos
@@ -347,7 +584,21 @@ func _process(dt):
 	hud.queue_redraw()
 	if not playing:
 		return
+	if celeb_t > 0:
+		celeb_t -= dt
+		if celeb_kind < 0 and celeb_t <= 0:
+			celeb_kind = randi() % 3
+			celeb_t = 3.5
+		if celeb_kind >= 0:
+			animate(dt)
+		if celeb_t <= 0:
+			kickoff(1 - celeb_team)
+		return
 	time_left -= dt
+	super_t -= dt
+	for k in 3:
+		if randf() < dt * 0.3:
+			use_power(1, k)
 	cooldown -= dt
 	if time_left <= 0:
 		playing = false
@@ -361,10 +612,16 @@ func _process(dt):
 		if c == null or p.node.position.distance_to(ball.position) < c.node.position.distance_to(ball.position):
 			chasers[p.team] = p
 	for p in players:
-		p.stun -= dt
+		for k in ["stun", "slow", "safe", "spin"]:
+			p[k] -= dt
+		p.dash -= dt
 		if p.stun > 0:
 			continue
-		if p == human:
+		if p.dash > 0:
+			var side = Vector3(-p.dir.z, 0, p.dir.x) * (sin(p.dash * 14) if p.zig else 0.0)
+			move(p, (p.dir + side).normalized(), 13.0, dt)
+			fx(p.node.position + Vector3(0, 0.2, 0), Color("ff6a00") if p.zig else Color("2f7bff"), 0.25, 0.4)
+		elif p == human:
 			move(p, Vector3(stick.x, 0, stick.y), 7.0, dt)
 		else:
 			think(p, chasers[p.team], dt)
@@ -381,18 +638,30 @@ func _process(dt):
 			if abs(ball.position.x) < GOAL:
 				var t = 0 if ball.position.z < 0 else 1
 				score[t] += 1
-				kickoff(1 - t)
+				celebrate(t)
 				return
 			ball.position.z = sign(ball.position.z) * HL
 			vel.z = -vel.z
-		if cooldown <= 0:
+		if cooldown <= 0 and ball.position.y < 1.5:
 			for p in players:
-				var reach = 1.3 if p.keeper else 0.9
+				var reach = (0.5 if super_t > 0 else 1.3) if p.keeper else 0.9
 				if p.stun <= 0 and Vector2(p.node.position.x - ball.position.x, p.node.position.z - ball.position.z).length() < reach:
 					owner_p = p
 					if p.team == 0 and not p.keeper:
 						human = p
 					break
+	for p in players:
+		if p.spin > 0:
+			p.node.rotation.y += 14 * dt
+	if owner_p == null:
+		if air > 0:
+			air -= dt
+		ball.position.y = 0.27 + (sin(clamp(1.0 - air, 0.0, 1.0) * PI) * 4.0 if air > 0 else 0.0)
+		if super_t > 0:
+			fx(ball.position, Color("0b8f4d") if last_kicker.team == 0 else Color("2f7bff"), 0.35, 0.3)
+	else:
+		air = 0.0
+		super_t = 0.0
 	ring.position = human.node.position + Vector3(0, 0.05, 0)
 	ball.rotate_x(-vel.length() * dt * 2)
 	cam.position = cam.position.lerp(Vector3(ball.position.x * 0.5, 11, ball.position.z + 14), 4 * dt)
