@@ -19,7 +19,7 @@ var message = "WSFC"
 var stick_id = -1
 var stick_origin = Vector2.ZERO
 var stick = Vector2.ZERO
-const LABELS = ["PASSE", "TIR", "DRIBBLE", "TACLE", "PROF."]
+const LABELS = ["PASSE", "TIR", "SPRINT", "TACLE", "PROF."]
 const POWERS = [["SIROCCO", "GRIFFE", "TOUAREG"], ["TGV", "ROULETTE", "CANON"]]
 const NEED = [2, 4, 7]  # points de performance
 const CELEBS = [["PAS DU FENNEC", "SAHARA", "ALAOUI"], ["CHARO", "CAFE-CREME", "BANLIEUE"]]
@@ -32,6 +32,22 @@ var scorer = null
 var last_kicker = null
 const MODEL = "res://UAL1_Standard.glb"
 var kit_cache = {}
+var showing = false
+var KITS = [
+	["1c241f", "1c241f", "2f5233", "1c241f", "1c241f", "20251f", "20251f", "6b5a42", "b9805a", "14100c", "cheche", "23452c"],
+	["f2f2ee", "14663a", "14663a", "f2f2ee", "f2f2ee", "121212", "121212", "8a8f8a", "c68b62", "14100c", "casquette", "14663a"],
+	["14663a", "f2f2ee", "f2f2ee", "14663a", "f2f2ee", "3b3f2c", "3b3f2c", "d8d8d0", "c99470", "14100c", "bob", "161616"],
+	["f2f2ee", "f2f2ee", "14663a", "f2f2ee", "c68b62", "14663a", "c68b62", "e8e8e2", "c68b62", "14100c", "casquette", "262626"],
+	["14663a", "14663a", "101010", "101010", "101010", "1d1f1a", "1d1f1a", "20201e", "b9805a", "14100c", "casquette", "14663a"],
+	["232c3f", "232c3f", "1a2233", "232c3f", "232c3f", "2a3142", "2a3142", "e8e8e8", "7a4a30", "0d0b0a", "bob", "1f2940"],
+	["17233f", "17233f", "d62828", "17233f", "17233f", "17233f", "17233f", "e8e8e8", "e0ac86", "241a12", "casquette", "17233f"],
+	["17233f", "f2f2f2", "d62828", "17233f", "17233f", "17233f", "17233f", "f0f0f0", "6e432c", "0d0b0a", "bonnet", "2b3552"],
+	["1d3f9a", "151c2e", "f2f2f2", "151c2e", "7a4a30", "121826", "121826", "c9c9c9", "7a4a30", "0d0b0a", "", "000000"],
+	["1a2746", "1a2746", "1a2746", "1a2746", "1a2746", "1a2746", "6e432c", "2b4fa0", "6e432c", "0d0b0a", "casquette", "1a2746"]]
+var sprint_id = -1
+var arrow: MeshInstance3D
+var fans = []
+var flags = []
 var air = 0.0
 var super_t = 0.0
 var stadium = 0  # 0 = Alger, 1 = Paris
@@ -169,14 +185,15 @@ func add_model(p, team, i, shirt, pants, skin, hair):
 	var model = load(MODEL).instantiate()
 	model.rotation.y = PI
 	root.add_child(model)
-	var shoes = Color("f2f2f2") if i % 2 == 0 else Color("111111")
-	var trim = Color.WHITE if team == 0 else Color("d62828")
+	var id = team * 5 + i
+	var kit = KITS[id]
 	for mi in model.find_children("*", "MeshInstance3D", true, false):
-		var key = [mi.mesh.get_rid(), team, i == 0, skin, hair]
+		var key = [mi.mesh.get_rid(), id]
 		if not kit_cache.has(key):
-			kit_cache[key] = paint(mi.mesh, [shirt, pants, skin, hair, shoes, trim])
+			kit_cache[key] = paint(mi.mesh, kit)
 		mi.mesh = kit_cache[key]
 		mi.material_override = null
+	dress(root, model, kit)
 	var found = model.find_children("*", "AnimationPlayer", true, false)
 	if found.size() > 0:
 		p.anim = found[0]
@@ -185,7 +202,76 @@ func add_model(p, team, i, shirt, pants, skin, hair):
 	num.font_size = 48
 	num.pixel_size = 0.006
 	num.position = Vector3(0, 1.25, 0.24)
+	num.double_sided = false
 	root.add_child(num)
+
+# coiffe accrochee a l'os de la tete
+func dress(root, model, kit):
+	var found = model.find_children("*", "Skeleton3D", true, false)
+	if found.is_empty() or kit[10] == "":
+		return
+	var sk = found[0]
+	var bone = -1
+	for n in sk.get_bone_count():
+		if sk.get_bone_name(n).to_lower() == "head":
+			bone = n
+	if bone < 0:
+		return
+	var xf = Transform3D()
+	var node = sk
+	while node != root:
+		xf = node.transform * xf
+		node = node.get_parent()
+	var rest = xf * sk.get_bone_global_rest(bone)
+	var at = BoneAttachment3D.new()
+	sk.add_child(at)
+	at.bone_name = sk.get_bone_name(bone)
+	var hat = Node3D.new()
+	at.add_child(hat)
+	hat.transform = rest.affine_inverse() * Transform3D(Basis(), rest.origin)
+	var c = Color(kit[11])
+	match kit[10]:
+		"casquette":
+			part(hat, cyl(0.09, 0.125, 0.09), Vector3(0, 0.19, 0), c)
+			box(hat, Vector3(0.13, 0.02, 0.11), Vector3(0, 0.16, -0.15), c)
+		"bob":
+			part(hat, cyl(0.1, 0.12, 0.11), Vector3(0, 0.2, 0), c)
+			part(hat, cyl(0.13, 0.19, 0.04), Vector3(0, 0.14, 0), c)
+		"bonnet":
+			part(hat, cyl(0.07, 0.125, 0.14), Vector3(0, 0.19, 0), c)
+		"cheche":
+			part(hat, cyl(0.12, 0.14, 0.13), Vector3(0, 0.18, 0), c)
+			part(hat, cyl(0.12, 0.13, 0.09), Vector3(0, 0.02, -0.01), c)
+			part(hat, cyl(0.13, 0.17, 0.12), Vector3(0, -0.08, 0), c)
+
+# presentation des deux equipes
+func showroom():
+	showing = true
+	stadium = 0
+	build_decor()
+	build_ball()
+	ball.position = Vector3(1.2, 0.27, 0)
+	ring.visible = false
+	for n in players.size():
+		var p = players[n]
+		var i = n % 5
+		p.node.position = Vector3(1.0 if i == 3 else 0.0, 0, (6.2 - i * 1.2) if p.team == 0 else (-1.4 - i * 1.2))
+		p.node.rotation = Vector3(0, -PI / 2, 0)
+		clip(p, ["crouch_idle", "idle"] if i == 3 else ["idle"])
+	cam.position = Vector3(15, 2.8, 0)
+	cam.rotation_degrees = Vector3(-6, 90, 0)
+	cam.fov = 24
+
+func leave_showroom():
+	showing = false
+	ring.visible = true
+	cam.position = Vector3(22, 13, 0)
+	cam.rotation_degrees = Vector3(-30, 90, 0)
+	cam.fov = 30
+	ball.position = Vector3(0, 0.27, 0)
+	for p in players:
+		p.node.position = p.home
+		p.node.rotation = Vector3(0, 0 if p.team == 0 else PI, 0)
 
 # colorie la tenue selon la hauteur et l'ecart des bras (pose de repos)
 func paint(mesh, c):
@@ -201,19 +287,26 @@ func paint(mesh, c):
 		for v in arr[Mesh.ARRAY_VERTEX]:
 			var h = (v[up] - box3.position[up]) / box3.size[up]
 			var w = abs(v.x) / (box3.size.x * 0.5)
-			var col = c[1]
+			var k = 5
 			if h < 0.07:
-				col = c[4]
+				k = 7
 			elif w > 0.52 and h > 0.55:
-				col = c[2]
+				k = 4
 			elif h > 0.945 and w < 0.25:
-				col = c[3]
+				k = 9
 			elif h > 0.85 and w < 0.18:
-				col = c[2]
-			elif h > 0.72 and h < 0.76 and w < 0.22:
-				col = c[5]
+				k = 8
+			elif w > 0.22 and h > 0.6:
+				k = 3
+			elif h > 0.77:
+				k = 1
+			elif h > 0.70 and h < 0.745:
+				k = 2
 			elif h > 0.54:
-				col = c[0]
+				k = 0
+			elif h < 0.28:
+				k = 6
+			var col = Color(c[k])
 			colors.append(col)
 		arr[Mesh.ARRAY_COLOR] = colors
 		var flags = mesh.surface_get_format(si) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS
@@ -236,7 +329,7 @@ func clip(p, names):
 # course, attente et frappe
 func pose(p, running, dt):
 	if running:
-		clip(p, ["sprint"] if p.dash > 0 or p == human else ["jog_fwd", "jog"])
+		clip(p, ["sprint"] if p.dash > 0 or (p == human and sprint_id >= 0) else ["jog_fwd", "jog"])
 	else:
 		clip(p, ["idle"])
 	var t = Time.get_ticks_msec() / 1000.0
@@ -272,6 +365,17 @@ func _ready():
 	box(self, Vector3(HW * 2, 0.2, HL * 2), Vector3(0, -0.1, 0), Color("4a4d52"))
 	for z in [-HL, 0.0, HL]:
 		box(self, Vector3(HW * 2, 0.02, 0.15), Vector3(0, 0.01, z), Color.WHITE)
+	var circle = TorusMesh.new()
+	circle.inner_radius = 3.85
+	circle.outer_radius = 4.0
+	part(self, circle, Vector3(0, 0.01, 0), Color.WHITE)
+	for e in [-1, 1]:
+		box(self, Vector3(12, 0.02, 0.12), Vector3(0, 0.01, e * (HL - 6)), Color.WHITE)
+		for x in [-6, 6]:
+			box(self, Vector3(0.12, 0.02, 6), Vector3(x, 0.01, e * (HL - 3)), Color.WHITE)
+	arrow = part(self, cyl(0.28, 0.0, 0.4), Vector3.ZERO, Color("2ff5ff"))
+	arrow.material_override.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	build_crowd()
 	decor = Node3D.new()
 	add_child(decor)
 	build_decor()
@@ -289,10 +393,10 @@ func _ready():
 	torus.outer_radius = 0.8
 	ring = part(self, torus, Vector3.ZERO, Color("3dffb0"))
 	cam = Camera3D.new()
-	cam.fov = 60
+	cam.fov = 30
 	add_child(cam)
-	cam.position = Vector3(0, 11, 17)
-	cam.rotation_degrees = Vector3(-35, 0, 0)
+	cam.position = Vector3(22, 13, 0)
+	cam.rotation_degrees = Vector3(-30, 90, 0)
 	human = players[4]
 	var layer = CanvasLayer.new()
 	add_child(layer)
@@ -301,6 +405,112 @@ func _ready():
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.draw.connect(draw_hud)
 	layer.add_child(hud)
+
+# foule en groupes, drapeaux et fumigenes
+func crowd_mesh(parent, mesh, list):
+	var mm = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = mesh
+	mm.instance_count = list.size()
+	for i in list.size():
+		mm.set_instance_transform(i, Transform3D(Basis(), list[i][0]))
+		mm.set_instance_color(i, list[i][1])
+	var n = MultiMeshInstance3D.new()
+	n.multimesh = mm
+	var m = StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	n.material_override = m
+	parent.add_child(n)
+
+func build_crowd():
+	var shirts = [Color("0b7a3b"), Color("f4f4f4"), Color("0b7a3b"), Color("c1121f"), Color("14213d")]
+	var skins = [Color("c68b62"), Color("8d5a3b"), Color("e0ac86")]
+	for row in 4:
+		var x = -HW - 1.2 - row * 0.9
+		var y = 0.3 + row * 0.5
+		box(self, Vector3(0.9, y, HL * 2), Vector3(x, y / 2, 0), Color("6b6f76"))
+		for g in 4:
+			var group = Node3D.new()
+			add_child(group)
+			fans.append(group)
+			var bodies = []
+			var heads = []
+			var arms = []
+			for k in 14:
+				var p = Vector3(x, y, -HL + 0.5 + g * 10 + k * 0.7 + randf() * 0.2)
+				var c = shirts[randi() % shirts.size()]
+				bodies.append([p + Vector3(0, 0.4, 0), c])
+				heads.append([p + Vector3(0, 0.98, 0), skins[randi() % 3]])
+				if randf() < 0.55:
+					for side in [-0.27, 0.27]:
+						arms.append([p + Vector3(0, 0.95, side), c])
+			var body = BoxMesh.new()
+			body.size = Vector3(0.3, 0.8, 0.45)
+			var arm = BoxMesh.new()
+			arm.size = Vector3(0.1, 0.6, 0.1)
+			crowd_mesh(group, body, bodies)
+			crowd_mesh(group, sphere(0.19), heads)
+			crowd_mesh(group, arm, arms)
+	for i in 9:
+		var flag = Node3D.new()
+		add_child(flag)
+		flag.position = Vector3(-HW - 2.0 - (i % 3) * 0.9, 2.6 + (i % 3) * 0.3, -16.0 + i * 4)
+		box(flag, Vector3(0.07, 2.2, 0.07), Vector3(0, -0.9, 0.8), Color("dddddd"))
+		if i % 4 == 3:  # France
+			for k in 3:
+				box(flag, Vector3(0.05, 1.0, 0.53), Vector3(0, 0, 0.53 - k * 0.53), [Color("1d3f9a"), Color.WHITE, Color("d62828")][k])
+		else:  # Algerie
+			box(flag, Vector3(0.05, 1.0, 0.8), Vector3(0, 0, 0.4), Color("006233"))
+			box(flag, Vector3(0.05, 1.0, 0.8), Vector3(0, 0, -0.4), Color.WHITE)
+			var t = TorusMesh.new()
+			t.inner_radius = 0.17
+			t.outer_radius = 0.25
+			var ringf = part(flag, t, Vector3(0.05, 0, 0), Color("d21034"))
+			ringf.rotation.z = PI / 2
+		flags.append(flag)
+	for i in 6:  # fumigenes
+		var pos = Vector3(-HW - 1.8, 1.9, -15.0 + i * 6)
+		var col = [Color("ff2a1a"), Color("18c45a"), Color("f5f5f5")][i % 3]
+		var light = part(self, sphere(0.14), pos, col)
+		light.material_override.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		var smoke = CPUParticles3D.new()
+		var puff = sphere(0.25)
+		puff.radial_segments = 6
+		puff.rings = 3
+		var m = StandardMaterial3D.new()
+		m.vertex_color_use_as_albedo = true
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		puff.material = m
+		smoke.mesh = puff
+		smoke.amount = 18
+		smoke.lifetime = 2.2
+		smoke.direction = Vector3.UP
+		smoke.spread = 20
+		smoke.gravity = Vector3(0, 0.3, -0.4)
+		smoke.initial_velocity_min = 0.5
+		smoke.initial_velocity_max = 1.1
+		smoke.scale_amount_min = 0.5
+		smoke.scale_amount_max = 1.6
+		smoke.color = Color(col.r, col.g, col.b, 0.3)
+		smoke.position = pos
+		add_child(smoke)
+	var banner = Label3D.new()
+	banner.text = "ONE, TWO, THREE, VIVA L'ALGERIE !"
+	banner.font_size = 96
+	banner.pixel_size = 0.009
+	banner.position = Vector3(-HW + 0.25, 0.65, 0)
+	banner.rotation.y = PI / 2
+	add_child(banner)
+
+func animate_crowd():
+	var t = Time.get_ticks_msec() / 1000.0
+	var power = 0.45 if celeb_t > 0 else 0.15
+	for i in fans.size():
+		fans[i].position.y = abs(sin(t * 5.0 + (i % 4) * 0.8)) * power
+	for i in flags.size():
+		flags[i].rotation.y = sin(t * 3.0 + i) * 0.35
 
 func build_ball():
 	for c in ball.get_children():
@@ -320,11 +530,12 @@ func build_ball():
 func build_decor():
 	for c in decor.get_children():
 		c.free()
-	for side in [-1, 1]:
+	box(decor, Vector3(0.4, 0.25, HL * 2), Vector3(HW, 0.12, 0), Color("8d8f94"))
+	for side in [-1]:
 		box(decor, Vector3(0.4, 1.2, HL * 2), Vector3(side * HW, 0.6, 0), Color("e9e4d8") if stadium == 0 else Color("8d8f94"))
 		for k in 8:
 			var h = 3.5 + (k * 3) % 5
-			var x = side * 16.0
+			var x = side * 22.0
 			var z = -HL + 2.5 + k * 5
 			if stadium == 0:  # maisons blanches, volets bleus, toits de tuiles
 				box(decor, Vector3(3, h, 4.4), Vector3(x, h / 2, z), Color("f5f1e6"))
@@ -349,13 +560,16 @@ func build_decor():
 
 func button_pos(i):
 	var s = hud.size
-	return [Vector2(s.x - 330, s.y - 110), Vector2(s.x - 120, s.y - 130), Vector2(s.x - 110, s.y - 320), Vector2(s.x - 300, s.y - 270), Vector2(s.x - 490, s.y - 130)][i]
+	return [Vector2(s.x - 300, s.y - 90), Vector2(s.x - 110, s.y - 290), Vector2(s.x - 130, s.y - 110), Vector2(s.x - 440, s.y - 150), Vector2(s.x - 270, s.y - 240)][i]
 
 func menu_rect(i):
 	return Rect2(hud.size.x / 2 - 330 + i * 230, hud.size.y / 2, 200, 110)
 
 func stadium_rect():
 	return Rect2(hud.size.x / 2 - 220, hud.size.y / 2 + 150, 440, 90)
+
+func team_rect():
+	return Rect2(hud.size.x / 2 - 220, hud.size.y / 2 + 255, 440, 80)
 
 func text(pos, t, size):
 	var f = ThemeDB.fallback_font
@@ -365,18 +579,31 @@ func text(pos, t, size):
 func draw_hud():
 	var chalk = Color(0.95, 0.95, 0.9, 0.8)
 	var mid = hud.size.x / 2
+	if showing:
+		text(Vector2(mid * 0.5, 80), "ALGERIE", 56)
+		text(Vector2(mid * 1.5, 80), "FRANCE", 56)
+		text(Vector2(mid, hud.size.y - 40), "TOUCHEZ POUR REVENIR", 28)
+		return
 	if not playing:
 		hud.draw_rect(Rect2(Vector2.ZERO, hud.size), Color(0.08, 0.15, 0.12, 0.85))
 		text(Vector2(mid, 130), message, 64)
 		text(Vector2(mid, 220), "ALGERIE  vs  FRANCE", 40)
 		hud.draw_rect(stadium_rect(), chalk, false, 4)
+		hud.draw_rect(team_rect(), chalk, false, 4)
+		text(team_rect().get_center(), "VOIR LES EQUIPES", 32)
 		text(stadium_rect().get_center(), "STADE : " + ["ALGER", "PARIS"][stadium], 36)
 		for i in 3:
 			hud.draw_rect(menu_rect(i), chalk, false, 4)
 			text(menu_rect(i).get_center(), str(3 + i) + " MIN", 36)
 		return
 	var sec = int(ceil(time_left))
-	text(Vector2(mid, 40), "ALG %d - %d FRA   %d:%02d" % [score[0], score[1], sec / 60, sec % 60], 40)
+	hud.draw_rect(Rect2(20, 20, 470, 70), Color(0.08, 0.08, 0.1, 0.85))
+	hud.draw_rect(Rect2(130, 24, 120, 62), Color.WHITE)
+	text(Vector2(75, 55), "ALG", 34)
+	var f = ThemeDB.fallback_font
+	hud.draw_string(f, Vector2(145, 68), "%d - %d" % [score[0], score[1]], HORIZONTAL_ALIGNMENT_LEFT, -1, 36, Color.BLACK)
+	text(Vector2(305, 55), "FRA", 34)
+	text(Vector2(420, 55), "%d:%02d" % [sec / 60, sec % 60], 34)
 	if celeb_t > 0:
 		text(Vector2(mid, 140), "BUT !", 72)
 		if celeb_team == 0 and celeb_kind < 0:
@@ -397,16 +624,24 @@ func draw_hud():
 	hud.draw_arc(o, 100, 0, TAU, 48, chalk, 4)
 	hud.draw_circle(o + stick * 100, 40, chalk)
 	for i in 5:
-		hud.draw_arc(button_pos(i), 80, 0, TAU, 48, chalk, 4)
-		text(button_pos(i), LABELS[i], 26)
+		hud.draw_circle(button_pos(i), 66, Color(0, 0, 0, 0.35))
+		hud.draw_arc(button_pos(i), 66, 0, TAU, 48, chalk, 4)
+		text(button_pos(i), LABELS[i], 22)
 
 func _input(e):
 	if e is InputEventScreenTouch:
 		if not e.pressed:
+			if e.index == sprint_id:
+				sprint_id = -1
 			if e.index == stick_id:
 				stick_id = -1
 				stick = Vector2.ZERO
+		elif showing:
+			leave_showroom()
 		elif not playing:
+			if team_rect().has_point(e.position):
+				showroom()
+				return
 			if stadium_rect().has_point(e.position):
 				stadium = 1 - stadium
 				build_decor()
@@ -424,7 +659,9 @@ func _input(e):
 			stick_origin = e.position
 		else:
 			for i in 5:
-				if e.position.distance_to(button_pos(i)) < 90:
+				if e.position.distance_to(button_pos(i)) < 76:
+					if i == 2:
+						sprint_id = e.index
 					action(i)
 			for k in 3:
 				if e.position.distance_to(power_pos(k)) < 65:
@@ -560,6 +797,10 @@ func use_power(team, k):
 			p.safe = 1.5
 
 func celebrate(t):
+	for q in players:
+		q.dash = 0.0
+		if q.team != t:
+			clip(q, ["idle"])
 	celeb_team = t
 	celeb_kind = -1 if t == 0 else randi() % 3
 	celeb_t = 3.0 if t == 0 else 3.5
@@ -590,7 +831,7 @@ func animate(dt):
 		var legs = [0.0, 0.0]
 		var arms = [0.0, 0.0]
 		var fwd = [0.0, 0.0]
-		n.rotation = Vector3(0, PI, 0)
+		n.rotation = Vector3(0, -PI / 2, 0)
 		match celeb_team * 3 + max(celeb_kind, 0):
 			0:  # sauts, bras balances puis doigt au ciel
 				pos.y = abs(beat) * 0.5
@@ -621,12 +862,13 @@ func animate(dt):
 			moves = ["sitting_idle", "sitting"]
 			pos.y = 0.0
 		clip(p, moves)
+		pos = Vector3(pos.z - z, pos.y, z - pos.x)
 		n.position = n.position.lerp(pos, min(dt * 10, 1.0))
 		for k in 2:
 			p.limbs[k].rotation = Vector3(legs[k], 0, 0)
 			p.limbs[k + 2].rotation = Vector3(fwd[k], 0, arms[k] * (-1 if k == 0 else 1))
 		i += 1
-	cam.position = cam.position.lerp(Vector3(0, 6, z + 9), min(4 * dt, 1.0))
+	cam.position = cam.position.lerp(Vector3(8, 6, z), min(4 * dt, 1.0))
 
 func move(p, dir, speed, dt):
 	var n = p.node
@@ -669,6 +911,9 @@ func think(p, chaser, dt):
 
 func _process(dt):
 	hud.queue_redraw()
+	animate_crowd()
+	arrow.visible = playing and celeb_t <= 0
+	arrow.position = human.node.position + Vector3(0, 2.7, 0)
 	if not playing:
 		return
 	if celeb_t > 0:
@@ -709,7 +954,7 @@ func _process(dt):
 			move(p, (p.dir + side).normalized(), 13.0, dt)
 			fx(p.node.position + Vector3(0, 0.2, 0), Color("ff6a00") if p.zig else Color("2f7bff"), 0.25, 0.4)
 		elif p == human:
-			move(p, Vector3(stick.x, 0, stick.y), 7.0, dt)
+			move(p, Vector3(stick.y, 0, -stick.x), 10.0 if sprint_id >= 0 else 7.0, dt)
 		else:
 			think(p, chasers[p.team], dt)
 	if owner_p != null:
@@ -751,4 +996,4 @@ func _process(dt):
 		super_t = 0.0
 	ring.position = human.node.position + Vector3(0, 0.05, 0)
 	ball.rotate_x(-vel.length() * dt * 2)
-	cam.position = cam.position.lerp(Vector3(ball.position.x * 0.5, 11, ball.position.z + 14), 4 * dt)
+	cam.position = cam.position.lerp(Vector3(22 + ball.position.x * 0.5, 13, clamp(ball.position.z, -HL + 11, HL - 11)), min(4 * dt, 1.0))
