@@ -30,6 +30,8 @@ var celeb_team = 0
 var celeb_kind = -1
 var scorer = null
 var last_kicker = null
+const MODEL = "res://UAL1_Standard.glb"
+var kit_cache = {}
 var air = 0.0
 var super_t = 0.0
 var stadium = 0  # 0 = Alger, 1 = Paris
@@ -153,10 +155,90 @@ func make_player(team, i):
 	var d = 1.0 if team == 0 else -1.0
 	var home = Vector3(homes[i].x, 0, homes[i].y * d)
 	root.position = home
-	players.append({"node": root, "team": team, "keeper": i == 0, "home": home, "limbs": limbs, "knees": knees, "elbows": elbows, "body": body, "kick": 0.0, "phase": 0.0, "stun": 0.0, "slow": 0.0, "safe": 0.0, "spin": 0.0, "dash": 0.0, "zig": false, "dir": Vector3.ZERO})
+	players.append({"node": root, "team": team, "keeper": i == 0, "home": home, "limbs": limbs, "knees": knees, "elbows": elbows, "body": body, "kick": 0.0, "phase": 0.0, "stun": 0.0, "slow": 0.0, "safe": 0.0, "spin": 0.0, "dash": 0.0, "zig": false, "dir": Vector3.ZERO, "anim": null})
+	add_model(players[-1], team, i, shirt, pants, skin, hair)
+
+# remplace les formes par le modele humain s'il est present
+func add_model(p, team, i, shirt, pants, skin, hair):
+	if not ResourceLoader.exists(MODEL):
+		push_warning("Modele absent")
+		return
+	var root = p.node
+	for c in root.get_children():
+		c.visible = false
+	var model = load(MODEL).instantiate()
+	model.rotation.y = PI
+	root.add_child(model)
+	var shoes = Color("f2f2f2") if i % 2 == 0 else Color("111111")
+	var trim = Color.WHITE if team == 0 else Color("d62828")
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var key = [mi.mesh.get_rid(), team, i == 0, skin, hair]
+		if not kit_cache.has(key):
+			kit_cache[key] = paint(mi.mesh, [shirt, pants, skin, hair, shoes, trim])
+		mi.mesh = kit_cache[key]
+		mi.material_override = null
+	var found = model.find_children("*", "AnimationPlayer", true, false)
+	if found.size() > 0:
+		p.anim = found[0]
+	var num = Label3D.new()
+	num.text = str([1, 4, 5, 8, 10][i])
+	num.font_size = 48
+	num.pixel_size = 0.006
+	num.position = Vector3(0, 1.25, 0.24)
+	root.add_child(num)
+
+# colorie la tenue selon la hauteur et l'ecart des bras (pose de repos)
+func paint(mesh, c):
+	var box3 = mesh.get_aabb()
+	var up = 1 if box3.size.y >= box3.size.z else 2
+	var out = ArrayMesh.new()
+	var m = StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.vertex_color_is_srgb = true
+	for si in mesh.get_surface_count():
+		var arr = mesh.surface_get_arrays(si)
+		var colors = PackedColorArray()
+		for v in arr[Mesh.ARRAY_VERTEX]:
+			var h = (v[up] - box3.position[up]) / box3.size[up]
+			var w = abs(v.x) / (box3.size.x * 0.5)
+			var col = c[1]
+			if h < 0.07:
+				col = c[4]
+			elif w > 0.52 and h > 0.55:
+				col = c[2]
+			elif h > 0.945 and w < 0.25:
+				col = c[3]
+			elif h > 0.85 and w < 0.18:
+				col = c[2]
+			elif h > 0.72 and h < 0.76 and w < 0.22:
+				col = c[5]
+			elif h > 0.54:
+				col = c[0]
+			colors.append(col)
+		arr[Mesh.ARRAY_COLOR] = colors
+		var flags = mesh.surface_get_format(si) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, flags)
+		out.surface_set_material(si, m)
+	return out
+
+# joue la premiere animation trouvee parmi les noms demandes
+func clip(p, names):
+	if p.anim == null:
+		return
+	for k in names:
+		for n in p.anim.get_animation_list():
+			if n.to_lower().begins_with(k):
+				if p.anim.current_animation != n:
+					p.anim.get_animation(n).loop_mode = Animation.LOOP_LINEAR
+					p.anim.play(n, 0.2)
+				return
 
 # course, attente et frappe
 func pose(p, running, dt):
+	if running:
+		clip(p, ["sprint"] if p.dash > 0 or p == human else ["jog_fwd", "jog"])
+	else:
+		clip(p, ["idle"])
 	var t = Time.get_ticks_msec() / 1000.0
 	var a = sin(p.phase) if running else 0.0
 	var breath = 0.0 if running else sin(t * 2.5 + p.home.x) * 0.03
@@ -534,6 +616,11 @@ func animate(dt):
 			5:  # Synchro banlieue puis bras croises
 				pos.x += beat * 0.25 * (1 if i % 2 == 0 else -1)
 				fwd = [1.4 + beat * 0.5, 1.4 - beat * 0.5] if celeb_t > 1.2 else [1.2, 1.2]
+		var moves = [["jump"], ["dance"], ["dance"], ["walk"], ["idle_talking", "idle"], ["dance"]][celeb_team * 3 + max(celeb_kind, 0)]
+		if celeb_kind == 1 and celeb_team == 1 and p == scorer:
+			moves = ["sitting_idle", "sitting"]
+			pos.y = 0.0
+		clip(p, moves)
 		n.position = n.position.lerp(pos, min(dt * 10, 1.0))
 		for k in 2:
 			p.limbs[k].rotation = Vector3(legs[k], 0, 0)
