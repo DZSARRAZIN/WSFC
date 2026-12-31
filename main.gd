@@ -31,6 +31,7 @@ var celeb_kind = -1
 var scorer = null
 var last_kicker = null
 const MODEL = "res://UAL1_Standard.glb"
+const AMINE = "res://amine.glb"
 var kit_cache = {}
 var showing = false
 var KITS = [
@@ -182,6 +183,9 @@ func add_model(p, team, i, shirt, pants, skin, hair):
 	var root = p.node
 	for c in root.get_children():
 		c.visible = false
+	if team == 0 and i == 4 and ResourceLoader.exists(AMINE):
+		add_amine(p, root)
+		return
 	var model = load(MODEL).instantiate()
 	model.rotation.y = PI
 	root.add_child(model)
@@ -204,6 +208,69 @@ func add_model(p, team, i, shirt, pants, skin, hair):
 	num.position = Vector3(0, 1.25, 0.24)
 	num.double_sided = false
 	root.add_child(num)
+
+# Amine : personnage Meshy, mis a l'echelle d'apres son squelette
+func add_amine(p, root):
+	var model = load(AMINE).instantiate()
+	root.add_child(model)
+	var found = model.find_children("*", "Skeleton3D", true, false)
+	if found.size() > 0:
+		var sk = found[0]
+		var xf = Transform3D()
+		var node = sk
+		while node != model:
+			xf = node.transform * xf
+			node = node.get_parent()
+		var low = 1e9
+		var high = -1e9
+		for n in sk.get_bone_count():
+			var y = (xf * sk.get_bone_global_rest(n).origin).y
+			low = min(low, y)
+			high = max(high, y)
+		if high - low > 0.0001:
+			var k = 1.7 / (high - low)
+			model.scale = Vector3.ONE * k
+			model.position.y = -low * k
+		p["skel"] = sk
+	model.rotation.y = PI
+	var players_found = model.find_children("*", "AnimationPlayer", true, false)
+	if players_found.size() > 0:
+		p.anim = players_found[0]
+		p["meshy"] = true
+		for n in p.anim.get_animation_list():
+			in_place(p.anim.get_animation(n))
+
+# enleve l'avance du bassin pour courir sur place
+func in_place(a):
+	for t in a.get_track_count():
+		if a.track_get_type(t) != Animation.TYPE_POSITION_3D:
+			continue
+		var count = a.track_get_key_count(t)
+		if count < 2:
+			continue
+		var drift = a.track_get_key_value(t, count - 1) - a.track_get_key_value(t, 0)
+		for k in count:
+			a.track_set_key_value(t, k, a.track_get_key_value(t, k) - drift * (float(k) / (count - 1)))
+
+func meshy_clip(p, names):
+	var run = names[0] in ["sprint", "jog_fwd", "walk", "dance", "jump"]
+	var chosen = ""
+	for n in p.anim.get_animation_list():
+		var low = n.to_lower()
+		if run and low.contains("run"):
+			chosen = n
+		elif not run and low.contains("idle"):
+			chosen = n
+	if chosen == "":
+		if run:
+			return
+		p.anim.stop()
+		if p.has("skel"):
+			p["skel"].reset_bone_poses()
+		return
+	if p.anim.current_animation != chosen:
+		p.anim.get_animation(chosen).loop_mode = Animation.LOOP_LINEAR
+		p.anim.play(chosen, 0.2)
 
 # coiffe accrochee a l'os de la tete
 func dress(root, model, kit):
@@ -317,6 +384,9 @@ func paint(mesh, c):
 # joue la premiere animation trouvee parmi les noms demandes
 func clip(p, names):
 	if p.anim == null:
+		return
+	if p.has("meshy"):
+		meshy_clip(p, names)
 		return
 	for k in names:
 		for n in p.anim.get_animation_list():
@@ -588,6 +658,7 @@ func draw_hud():
 		hud.draw_rect(Rect2(Vector2.ZERO, hud.size), Color(0.08, 0.15, 0.12, 0.85))
 		text(Vector2(mid, 130), message, 64)
 		text(Vector2(mid, 220), "ALGERIE  vs  FRANCE", 40)
+		text(Vector2(160, hud.size.y - 25), "Amine : Meshy (CC BY 4.0)", 18)
 		hud.draw_rect(stadium_rect(), chalk, false, 4)
 		hud.draw_rect(team_rect(), chalk, false, 4)
 		text(team_rect().get_center(), "VOIR LES EQUIPES", 32)
