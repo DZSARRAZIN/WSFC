@@ -74,6 +74,9 @@ func mat(c):
 	return m
 
 func part(parent, mesh, pos, color):
+	if mesh is TorusMesh:
+		mesh.rings = 48 if mesh.outer_radius > 1.0 else 20
+		mesh.ring_segments = 6
 	var n = MeshInstance3D.new()
 	n.mesh = mesh
 	n.material_override = mat(color)
@@ -96,6 +99,8 @@ func sphere(r):
 	var m = SphereMesh.new()
 	m.radius = r
 	m.height = r * 2
+	m.radial_segments = 10
+	m.rings = 5
 	return m
 
 # membre articulé : pivot en haut
@@ -481,7 +486,10 @@ func _ready():
 	for t in 2:
 		for i in 5:
 			make_player(t, i)
-	ball = part(self, sphere(0.2), Vector3(0, 0.2, 0), Color.WHITE)
+	var ball_mesh = sphere(0.2)
+	ball_mesh.radial_segments = 32
+	ball_mesh.rings = 16
+	ball = part(self, ball_mesh, Vector3(0, 0.2, 0), Color.WHITE)
 	build_ball()
 	var torus = TorusMesh.new()
 	torus.inner_radius = 0.65
