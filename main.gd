@@ -46,6 +46,10 @@ var KITS = [
 	["1d3f9a", "151c2e", "f2f2f2", "151c2e", "7a4a30", "121826", "121826", "c9c9c9", "7a4a30", "0d0b0a", "", "000000"],
 	["1a2746", "1a2746", "1a2746", "1a2746", "1a2746", "1a2746", "6e432c", "2b4fa0", "6e432c", "0d0b0a", "casquette", "1a2746"]]
 var sprint_id = -1
+var charge_id = -1
+var charge = 0.0
+var buffered = -1
+var buffer_t = 0.0
 var quality = 1  # 0 bas, 1 moyen, 2 eleve
 const Q_NAMES = ["BAS", "MOYEN", "ELEVE"]
 var env: WorldEnvironment
@@ -53,6 +57,7 @@ var sun: DirectionalLight3D
 var smokes = []
 var shake = 0.0
 var ball_vy = 0.0
+var ball_cache = {}
 var curl = 0.0
 var arrow: MeshInstance3D
 var fans = []
@@ -326,7 +331,7 @@ func showroom():
 	stadium = 0
 	build_decor()
 	build_ball()
-	ball.position = Vector3(1.2, 0.27, 0)
+	ball.position = Vector3(1.2, 0.2, 0)
 	ring.visible = false
 	for n in players.size():
 		var p = players[n]
@@ -344,7 +349,7 @@ func leave_showroom():
 	cam.position = Vector3(22, 13, 0)
 	cam.rotation_degrees = Vector3(-30, 90, 0)
 	cam.fov = 30
-	ball.position = Vector3(0, 0.27, 0)
+	ball.position = Vector3(0, 0.2, 0)
 	for p in players:
 		p.node.position = p.home
 		p.node.rotation = Vector3(0, 0 if p.team == 0 else PI, 0)
@@ -436,22 +441,22 @@ func _ready():
 	env.environment.background_mode = Environment.BG_COLOR
 	env.environment.background_color = Color("87b5d9")
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.environment.ambient_light_color = Color(0.5, 0.55, 0.68)
+	env.environment.ambient_light_color = Color(0.34, 0.38, 0.5)
 	env.environment.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.environment.tonemap_exposure = 1.15
+	env.environment.tonemap_exposure = 0.9
 	env.environment.fog_light_color = Color("e8c9a0")
-	env.environment.fog_density = 0.004
+	env.environment.fog_density = 0.0015
 	env.environment.glow_intensity = 0.5
 	env.environment.glow_hdr_threshold = 1.0
 	add_child(env)
 	sun = DirectionalLight3D.new()
-	sun.light_color = Color("ffe2b8")
-	sun.light_energy = 1.25
+	sun.light_color = Color("fff0da")
+	sun.light_energy = 0.8
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 60.0
 	sun.rotation_degrees = Vector3(-55, 30, 0)
 	add_child(sun)
-	var ground = box(self, Vector3(HW * 2, 0.2, HL * 2), Vector3(0, -0.1, 0), Color("55575c"))
+	var ground = box(self, Vector3(HW * 2, 0.2, HL * 2), Vector3(0, -0.1, 0), Color("36383e"))
 	rough(ground.material_override, 0.35)
 	for z in [-HL, 0.0, HL]:
 		box(self, Vector3(HW * 2, 0.02, 0.15), Vector3(0, 0.01, z), Color.WHITE)
@@ -476,7 +481,7 @@ func _ready():
 	for t in 2:
 		for i in 5:
 			make_player(t, i)
-	ball = part(self, sphere(0.27), Vector3(0, 0.27, 0), Color.WHITE)
+	ball = part(self, sphere(0.2), Vector3(0, 0.2, 0), Color.WHITE)
 	build_ball()
 	var torus = TorusMesh.new()
 	torus.inner_radius = 0.65
@@ -499,8 +504,8 @@ func _ready():
 		blob(p.node)
 	for z in [-HL, HL]:
 		net(z)
-	ball.material_override.roughness = 0.35
 	apply_quality()
+	street_art()
 
 # foule en groupes, drapeaux et fumigenes
 func crowd_mesh(parent, mesh, list):
@@ -612,17 +617,71 @@ func animate_crowd():
 func build_ball():
 	for c in ball.get_children():
 		c.free()
-	ball.material_override = mat(Color("17171a") if stadium == 0 else Color.WHITE)
-	if stadium == 0:  # noir a eclair orange
-		var pts = [Vector3(0, .27, .03), Vector3(.07, .17, .2), Vector3(-.04, .06, .27), Vector3(.06, -.07, .26), Vector3(-.02, -.19, .19)]
-		for p in pts:
-			var n = part(ball, sphere(0.055), p, Color("ff6a00"))
-			n.material_override.emission_enabled = true
-			n.material_override.emission = Color("ff6a00")
-	else:
-		var dirs = [Vector3.UP, Vector3.DOWN, Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]
-		for k in 6:
-			part(ball, sphere(0.11), dirs[k] * 0.18, Color("14213d") if k % 2 == 0 else Color("d62828"))
+	if not ball_cache.has(stadium):
+		ball_cache[stadium] = ball_material()
+	ball.material_override = ball_cache[stadium]
+
+# 12 pentagones et 20 hexagones avec coutures, peints dans une texture
+func ball_material():
+	var g = (1.0 + sqrt(5.0)) / 2.0
+	var pent = []
+	for a in [-1.0, 1.0]:
+		for b in [-g, g]:
+			pent.append(Vector3(0, a, b).normalized())
+			pent.append(Vector3(a, b, 0).normalized())
+			pent.append(Vector3(b, 0, a).normalized())
+	var centers = pent.duplicate()
+	for i in 12:
+		for j in range(i + 1, 12):
+			for k in range(j + 1, 12):
+				if pent[i].dot(pent[j]) > 0.4 and pent[j].dot(pent[k]) > 0.4 and pent[i].dot(pent[k]) > 0.4:
+					centers.append((pent[i] + pent[j] + pent[k]).normalized())
+	var img = Image.create(256, 128, false, Image.FORMAT_RGB8)
+	var glow = Image.create(256, 128, false, Image.FORMAT_RGB8)
+	for py in 128:
+		var th = (py + 0.5) / 128.0 * PI
+		for px in 256:
+			var ph = (px + 0.5) / 256.0 * TAU
+			var d = Vector3(sin(th) * sin(ph), cos(th), sin(th) * cos(ph))
+			var best = -2.0
+			var second = -2.0
+			var id = 0
+			for n in centers.size():
+				var v = d.dot(centers[n]) - (0.012 if n < 12 else 0.0)
+				if v > best:
+					second = best
+					best = v
+					id = n
+				elif v > second:
+					second = v
+			var col: Color
+			if stadium == 0:  # Alger : cuir noir, eclair orange
+				col = Color("242428") if id < 12 else Color("17171b")
+			else:  # Paris : blanc, bleu et rouge
+				col = Color("f2f2f0")
+				if id < 12:
+					col = Color("14213d") if id % 2 == 0 else Color("c1121f")
+			if best - second < 0.012:
+				col = Color("55555c") if stadium == 0 else Color("8a8a8a")
+			var light = Color.BLACK
+			if stadium == 0:
+				var line = abs(d.x - 0.18 * asin(sin(d.y * 11.0)) - 0.05 * sin(d.y * 29.0))
+				if line < 0.045 and d.z > 0:
+					col = Color("ffb000") if line < 0.018 else Color("ff5500")
+					light = col
+			img.set_pixel(px, py, col)
+			glow.set_pixel(px, py, light)
+	img.generate_mipmaps()
+	var m = StandardMaterial3D.new()
+	m.albedo_texture = ImageTexture.create_from_image(img)
+	m.roughness = 0.38
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	if stadium == 0:
+		m.emission_enabled = true
+		m.emission = Color.BLACK
+		m.emission_texture = ImageTexture.create_from_image(glow)
+	return m
+
 
 # asphalte et murs : texture procedurale, triplanaire, filtrage anisotrope
 func rough(m, scale):
@@ -630,8 +689,8 @@ func rough(m, scale):
 	noise.frequency = 0.08
 	noise.fractal_octaves = 4
 	var ramp = Gradient.new()
-	ramp.set_color(0, Color(0.65, 0.65, 0.65))
-	ramp.set_color(1, Color(1.1, 1.1, 1.1))
+	ramp.set_color(0, Color(0.72, 0.72, 0.72))
+	ramp.set_color(1, Color(1.0, 1.0, 1.0))
 	var tex = NoiseTexture2D.new()
 	tex.noise = noise
 	tex.seamless = true
@@ -703,6 +762,81 @@ func shock(pos):
 	tw.tween_property(n, "scale", Vector3(7, 1, 7), 0.35)
 	tw.tween_callback(n.queue_free)
 
+# grillage et graffitis derriere le mur
+func street_art():
+	var im = ImmediateMesh.new()
+	var x = -HW - 0.1
+	im.surface_begin(Mesh.PRIMITIVE_LINES)
+	var z = -HL
+	while z < HL - 1.0:
+		for v in [Vector3(x, 1.2, z), Vector3(x, 2.4, z + 1.2), Vector3(x, 1.2, z + 1.2), Vector3(x, 2.4, z)]:
+			im.surface_add_vertex(v)
+		z += 0.5
+	for v in [Vector3(x, 2.4, -HL), Vector3(x, 2.4, HL)]:
+		im.surface_add_vertex(v)
+	im.surface_end()
+	var n = part(self, im, Vector3.ZERO, Color(0.55, 0.57, 0.6))
+	n.material_override.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var tags = [["WSFC", "ff2e88", -15.0], ["DZ 213", "18c45a", -9.5], ["STREET", "ffb000", 9.5], ["PANAME", "2f7bff", 15.0]]
+	for t in tags:
+		var l = Label3D.new()
+		l.text = t[0]
+		l.modulate = Color(t[1])
+		l.outline_modulate = Color("111111")
+		l.outline_size = 40
+		l.font_size = 140
+		l.pixel_size = 0.007
+		l.position = Vector3(-HW + 0.23, 0.65, t[2])
+		l.rotation = Vector3(0, PI / 2, randf_range(-0.1, 0.1))
+		add_child(l)
+
+	# fissures
+	var cracks = ImmediateMesh.new()
+	cracks.surface_begin(Mesh.PRIMITIVE_LINES)
+	for i in 28:
+		var p = Vector3(randf_range(-HW + 1, HW - 1), 0.014, randf_range(-HL + 1, HL - 1))
+		var dir = Vector3.RIGHT.rotated(Vector3.UP, randf() * TAU)
+		for k in 7:
+			var q = p + dir.rotated(Vector3.UP, randf_range(-0.8, 0.8)) * 0.35
+			cracks.surface_add_vertex(p)
+			cracks.surface_add_vertex(q)
+			p = q
+	cracks.surface_end()
+	var c = part(self, cracks, Vector3.ZERO, Color("17181b"))
+	c.material_override.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	# taches d'huile et usure de la peinture
+	for i in 40:
+		var disc = cyl(0.5, 0.5, 0.004)
+		var worn = i >= 14
+		var pos = Vector3(randf_range(-HW + 1, HW - 1), 0.026, randf_range(-HL + 1, HL - 1))
+		if worn:
+			pos = Vector3(randf_range(-HW, HW), 0.027, [-HL + 6, 0.0, HL - 6][i % 3] + randf_range(-0.1, 0.1))
+		var d = part(self, disc, pos, Color(0.21, 0.22, 0.24, 0.75) if worn else Color(0.04, 0.04, 0.05, 0.4))
+		d.material_override.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		d.scale = Vector3(randf_range(0.2, 0.6), 1, randf_range(0.2, 0.5)) if worn else Vector3(randf_range(0.5, 1.8), 1, randf_range(0.4, 1.2))
+	# drapeaux accroches au grillage
+	var hang = [[-13.0, ["006233", "ffffff"]], [-4.0, ["1d3f9a", "ffffff", "d62828"]], [4.0, ["006233", "ffffff"]], [13.0, ["1d3f9a", "ffffff", "d62828"]]]
+	for f in hang:
+		var count = f[1].size()
+		for k in count:
+			var w = 2.1 / count
+			box(self, Vector3(0.04, 1.0, w), Vector3(x + 0.08, 1.85, f[0] + 1.05 - w * (k + 0.5)), Color(f[1][k]))
+		if count == 2:
+			var ringm = TorusMesh.new()
+			ringm.inner_radius = 0.2
+			ringm.outer_radius = 0.29
+			var r = part(self, ringm, Vector3(x + 0.12, 1.85, f[0]), Color("d21034"))
+			r.rotation.z = PI / 2
+	var title = Label3D.new()
+	title.text = "WSFC  -  WORLD STREET FOOTBALL CHAMPIONSHIP"
+	title.font_size = 96
+	title.outline_size = 36
+	title.outline_modulate = Color("111111")
+	title.pixel_size = 0.005
+	title.position = Vector3(x + 0.2, 2.65, 0)
+	title.rotation.y = PI / 2
+	add_child(title)
+
 func quality_rect():
 	return Rect2(hud.size.x - 340, 30, 310, 70)
 
@@ -712,7 +846,7 @@ func build_decor():
 	var curb = box(decor, Vector3(0.4, 0.25, HL * 2), Vector3(HW, 0.12, 0), Color("8d8f94"))
 	rough(curb.material_override, 0.6)
 	for side in [-1]:
-		var wall = box(decor, Vector3(0.4, 1.2, HL * 2), Vector3(side * HW, 0.6, 0), Color("e9e4d8") if stadium == 0 else Color("8d8f94"))
+		var wall = box(decor, Vector3(0.4, 1.2, HL * 2), Vector3(side * HW, 0.6, 0), Color("b9b2a0") if stadium == 0 else Color("8d8f94"))
 		rough(wall.material_override, 0.5)
 		for k in 8:
 			var h = 3.5 + (k * 3) % 5
@@ -805,6 +939,8 @@ func draw_hud():
 		text(power_pos(k), POWERS[0][k], 20)
 		text(power_pos(k) + Vector2(0, 30), "X" if used[0][k] else "%d/%d" % [min(points[0], NEED[k]), NEED[k]], 16)
 	text(Vector2(75, 110), "%d FPS" % Engine.get_frames_per_second(), 20)
+	if charge_id >= 0:
+		hud.draw_arc(button_pos(1), 76, -PI / 2, -PI / 2 + TAU * charge, 48, Color(1.0, 1.0 - charge, 0.1), 12)
 	var o = stick_origin if stick_id >= 0 else Vector2(180, hud.size.y - 180)
 	hud.draw_arc(o, 100, 0, TAU, 48, chalk, 4)
 	hud.draw_circle(o + stick * 100, 40, chalk)
@@ -816,6 +952,14 @@ func draw_hud():
 func _input(e):
 	if e is InputEventScreenTouch:
 		if not e.pressed:
+			if e.index == charge_id:
+				charge_id = -1
+				if playing and celeb_t <= 0:
+					if owner_p == human:
+						action(1)
+					else:
+						buffered = 1
+						buffer_t = 0.15
 			if e.index == sprint_id:
 				sprint_id = -1
 			if e.index == stick_id:
@@ -849,6 +993,13 @@ func _input(e):
 		else:
 			for i in 5:
 				if e.position.distance_to(button_pos(i)) < 76:
+					if i == 1:
+						charge_id = e.index
+						charge = 0.0
+						continue
+					if i == 0 and owner_p != human:
+						buffered = 0
+						buffer_t = 0.15
 					if i == 2:
 						sprint_id = e.index
 					action(i)
@@ -880,6 +1031,8 @@ func kickoff(team):
 	super_t = 0.0
 	ball_vy = 0.0
 	curl = 0.0
+	charge_id = -1
+	buffer_t = 0.0
 	cam.rotation_degrees = Vector3(-30, 90, 0)
 	ball.position = Vector3(0, 0.25, 0)
 	vel = Vector3.ZERO
@@ -926,7 +1079,9 @@ func action(i):
 		human = q
 		points[0] += 1
 	elif i == 1 and has:
-		kick(human, Vector3(randf_range(-GOAL, GOAL) * 1.1, 0, -HL), 26.0)
+		var aim = stick.y * GOAL * 0.9 if stick.length() > 0.25 else randf_range(-GOAL, GOAL) * 0.7
+		aim += randf_range(-1.5, 1.5) * pow(charge, 3)
+		kick(human, Vector3(aim, 0, -HL), lerp(20.0, 32.0, charge))
 	elif i == 4 and has:
 		var q = mate(human)
 		kick(human, q.node.position + Vector3(0, 0, -4), 19.0)
@@ -1006,7 +1161,7 @@ func celebrate(t):
 	scorer = last_kicker if last_kicker != null and last_kicker.team == t else players[t * 5 + 4]
 	points[t] += 3
 	message = "BUT !"
-	ball.position = Vector3(0, 0.27, -8 if t == 0 else 8)
+	ball.position = Vector3(0, 0.2, -8 if t == 0 else 8)
 	vel = Vector3.ZERO
 	owner_p = null
 	air = 0.0
@@ -1133,6 +1288,12 @@ func _process(dt):
 		return
 	time_left -= dt
 	super_t -= dt
+	if charge_id >= 0:
+		charge = min(charge + dt / 0.8, 1.0)
+	buffer_t -= dt
+	if buffer_t > 0 and owner_p == human:
+		buffer_t = 0.0
+		action(buffered)
 	for k in 3:
 		if randf() < dt * 0.3:
 			use_power(1, k)
@@ -1173,7 +1334,12 @@ func _process(dt):
 			ball.position.x = sign(ball.position.x) * (HW - 0.45)
 			vel.x = -vel.x
 		if abs(ball.position.z) > HL:
-			if abs(ball.position.x) < GOAL:
+			# poteaux et barre transversale
+			var post = abs(abs(ball.position.x) - GOAL) < 0.25 and ball.position.y < 2.5
+			var bar = abs(ball.position.x) < GOAL and abs(ball.position.y - 2.4) < 0.25
+			if post or bar:
+				shake = 0.15
+			if abs(ball.position.x) < GOAL and ball.position.y < 2.3 and not post:
 				var t = 0 if ball.position.z < 0 else 1
 				score[t] += 1
 				celebrate(t)
@@ -1195,12 +1361,12 @@ func _process(dt):
 		if air > 0:
 			air -= dt
 		if air > 0:
-			ball.position.y = 0.27 + sin(clamp(1.0 - air, 0.0, 1.0) * PI) * 4.0
+			ball.position.y = 0.2 + sin(clamp(1.0 - air, 0.0, 1.0) * PI) * 4.0
 		else:
 			ball_vy -= 9.8 * dt
 			ball.position.y += ball_vy * dt
-			if ball.position.y < 0.27:
-				ball.position.y = 0.27
+			if ball.position.y < 0.2:
+				ball.position.y = 0.2
 				ball_vy = -ball_vy * 0.55 if ball_vy < -1.5 else 0.0
 		if super_t > 0:
 			fx(ball.position, Color("0b8f4d") if last_kicker.team == 0 else Color("2f7bff"), 0.35, 0.3)
@@ -1209,7 +1375,7 @@ func _process(dt):
 		super_t = 0.0
 	ring.position = human.node.position + Vector3(0, 0.05, 0)
 	if vel.length() > 0.2:
-		ball.rotate(vel.normalized().cross(Vector3.DOWN).normalized(), vel.length() * dt / 0.27)
+		ball.rotate(vel.normalized().cross(Vector3.DOWN).normalized(), vel.length() * dt / 0.2)
 	# contacts entre joueurs
 	for i in players.size():
 		for j in range(i + 1, players.size()):
