@@ -31,7 +31,7 @@ var celeb_kind = -1
 var scorer = null
 var last_kicker = null
 const MODEL = "res://UAL1_Standard.glb"
-const AMINE = "res://amine.glb"
+const FILES = ["alg1", "alg2", "alg3", "alg4", "amine", "fra1", "fra2", "fra3", "fra4", "fra5"]
 var kit_cache = {}
 var showing = false
 var KITS = [
@@ -46,6 +46,14 @@ var KITS = [
 	["1d3f9a", "151c2e", "f2f2f2", "151c2e", "7a4a30", "121826", "121826", "c9c9c9", "7a4a30", "0d0b0a", "", "000000"],
 	["1a2746", "1a2746", "1a2746", "1a2746", "1a2746", "1a2746", "6e432c", "2b4fa0", "6e432c", "0d0b0a", "casquette", "1a2746"]]
 var sprint_id = -1
+var quality = 1  # 0 bas, 1 moyen, 2 eleve
+const Q_NAMES = ["BAS", "MOYEN", "ELEVE"]
+var env: WorldEnvironment
+var sun: DirectionalLight3D
+var smokes = []
+var shake = 0.0
+var ball_vy = 0.0
+var curl = 0.0
 var arrow: MeshInstance3D
 var fans = []
 var flags = []
@@ -183,8 +191,9 @@ func add_model(p, team, i, shirt, pants, skin, hair):
 	var root = p.node
 	for c in root.get_children():
 		c.visible = false
-	if team == 0 and i == 4 and ResourceLoader.exists(AMINE):
-		add_amine(p, root)
+	var path = "res://%s.glb" % FILES[team * 5 + i]
+	if ResourceLoader.exists(path):
+		add_amine(p, root, path)
 		return
 	var model = load(MODEL).instantiate()
 	model.rotation.y = PI
@@ -210,8 +219,8 @@ func add_model(p, team, i, shirt, pants, skin, hair):
 	root.add_child(num)
 
 # Amine : personnage Meshy, mis a l'echelle d'apres son squelette
-func add_amine(p, root):
-	var model = load(AMINE).instantiate()
+func add_amine(p, root, path):
+	var model = load(path).instantiate()
 	root.add_child(model)
 	var found = model.find_children("*", "Skeleton3D", true, false)
 	if found.size() > 0:
@@ -422,17 +431,28 @@ func pose(p, running, dt):
 		p.body.rotation.x = 0.15
 
 func _ready():
-	var env = WorldEnvironment.new()
+	env = WorldEnvironment.new()
 	env.environment = Environment.new()
 	env.environment.background_mode = Environment.BG_COLOR
 	env.environment.background_color = Color("87b5d9")
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.environment.ambient_light_color = Color(0.6, 0.6, 0.65)
+	env.environment.ambient_light_color = Color(0.5, 0.55, 0.68)
+	env.environment.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.environment.tonemap_exposure = 1.15
+	env.environment.fog_light_color = Color("e8c9a0")
+	env.environment.fog_density = 0.004
+	env.environment.glow_intensity = 0.5
+	env.environment.glow_hdr_threshold = 1.0
 	add_child(env)
-	var sun = DirectionalLight3D.new()
+	sun = DirectionalLight3D.new()
+	sun.light_color = Color("ffe2b8")
+	sun.light_energy = 1.25
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 60.0
 	sun.rotation_degrees = Vector3(-55, 30, 0)
 	add_child(sun)
-	box(self, Vector3(HW * 2, 0.2, HL * 2), Vector3(0, -0.1, 0), Color("4a4d52"))
+	var ground = box(self, Vector3(HW * 2, 0.2, HL * 2), Vector3(0, -0.1, 0), Color("55575c"))
+	rough(ground.material_override, 0.35)
 	for z in [-HL, 0.0, HL]:
 		box(self, Vector3(HW * 2, 0.02, 0.15), Vector3(0, 0.01, z), Color.WHITE)
 	var circle = TorusMesh.new()
@@ -475,6 +495,12 @@ func _ready():
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.draw.connect(draw_hud)
 	layer.add_child(hud)
+	for p in players:
+		blob(p.node)
+	for z in [-HL, HL]:
+		net(z)
+	ball.material_override.roughness = 0.35
+	apply_quality()
 
 # foule en groupes, drapeaux et fumigenes
 func crowd_mesh(parent, mesh, list):
@@ -566,6 +592,7 @@ func build_crowd():
 		smoke.color = Color(col.r, col.g, col.b, 0.3)
 		smoke.position = pos
 		add_child(smoke)
+		smokes.append(smoke)
 	var banner = Label3D.new()
 	banner.text = "ONE, TWO, THREE, VIVA L'ALGERIE !"
 	banner.font_size = 96
@@ -597,12 +624,96 @@ func build_ball():
 		for k in 6:
 			part(ball, sphere(0.11), dirs[k] * 0.18, Color("14213d") if k % 2 == 0 else Color("d62828"))
 
+# asphalte et murs : texture procedurale, triplanaire, filtrage anisotrope
+func rough(m, scale):
+	var noise = FastNoiseLite.new()
+	noise.frequency = 0.08
+	noise.fractal_octaves = 4
+	var ramp = Gradient.new()
+	ramp.set_color(0, Color(0.65, 0.65, 0.65))
+	ramp.set_color(1, Color(1.1, 1.1, 1.1))
+	var tex = NoiseTexture2D.new()
+	tex.noise = noise
+	tex.seamless = true
+	tex.color_ramp = ramp
+	var bump = NoiseTexture2D.new()
+	bump.noise = noise
+	bump.seamless = true
+	bump.as_normal_map = true
+	m.albedo_texture = tex
+	m.normal_enabled = true
+	m.normal_texture = bump
+	m.normal_scale = 0.6
+	m.roughness = 0.9
+	m.uv1_triplanar = true
+	m.uv1_scale = Vector3.ONE * scale
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+
+# ombre de contact sous chaque joueur
+func blob(root):
+	var g = Gradient.new()
+	g.set_color(0, Color(0, 0, 0, 0.6))
+	g.set_color(1, Color(0, 0, 0, 0))
+	var t = GradientTexture2D.new()
+	t.gradient = g
+	t.fill = GradientTexture2D.FILL_RADIAL
+	t.fill_from = Vector2(0.5, 0.5)
+	t.fill_to = Vector2(0.5, 0.0)
+	var mesh = PlaneMesh.new()
+	mesh.size = Vector2(1.2, 1.2)
+	var n = part(root, mesh, Vector3(0, 0.025, 0), Color.WHITE)
+	n.material_override.albedo_texture = t
+	n.material_override.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	n.material_override.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+func net(z):
+	var im = ImmediateMesh.new()
+	var back = z + sign(z) * 1.3
+	im.surface_begin(Mesh.PRIMITIVE_LINES)
+	for i in 21:
+		var x = -GOAL + i * GOAL / 10.0
+		for v in [Vector3(x, 2.4, z), Vector3(x, 1.8, back), Vector3(x, 1.8, back), Vector3(x, 0, back)]:
+			im.surface_add_vertex(v)
+	for i in 7:
+		var y = i * 0.3
+		for v in [Vector3(-GOAL, y, back), Vector3(GOAL, y, back)]:
+			im.surface_add_vertex(v)
+		for x in [-GOAL, GOAL]:
+			im.surface_add_vertex(Vector3(x, y, z))
+			im.surface_add_vertex(Vector3(x, y, back))
+	im.surface_end()
+	var n = part(self, im, Vector3.ZERO, Color(0.92, 0.92, 0.92))
+	n.material_override.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+func apply_quality():
+	sun.shadow_enabled = quality > 0
+	env.environment.glow_enabled = quality == 2
+	env.environment.fog_enabled = quality > 0
+	get_viewport().msaa_3d = Viewport.MSAA_2X if quality == 2 else Viewport.MSAA_DISABLED
+	for sm in smokes:
+		sm.visible = quality > 0
+
+func shock(pos):
+	var t = TorusMesh.new()
+	t.inner_radius = 0.4
+	t.outer_radius = 0.5
+	var n = part(self, t, pos, Color("ffd27a"))
+	n.material_override.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var tw = create_tween()
+	tw.tween_property(n, "scale", Vector3(7, 1, 7), 0.35)
+	tw.tween_callback(n.queue_free)
+
+func quality_rect():
+	return Rect2(hud.size.x - 340, 30, 310, 70)
+
 func build_decor():
 	for c in decor.get_children():
 		c.free()
-	box(decor, Vector3(0.4, 0.25, HL * 2), Vector3(HW, 0.12, 0), Color("8d8f94"))
+	var curb = box(decor, Vector3(0.4, 0.25, HL * 2), Vector3(HW, 0.12, 0), Color("8d8f94"))
+	rough(curb.material_override, 0.6)
 	for side in [-1]:
-		box(decor, Vector3(0.4, 1.2, HL * 2), Vector3(side * HW, 0.6, 0), Color("e9e4d8") if stadium == 0 else Color("8d8f94"))
+		var wall = box(decor, Vector3(0.4, 1.2, HL * 2), Vector3(side * HW, 0.6, 0), Color("e9e4d8") if stadium == 0 else Color("8d8f94"))
+		rough(wall.material_override, 0.5)
 		for k in 8:
 			var h = 3.5 + (k * 3) % 5
 			var x = side * 22.0
@@ -658,9 +769,11 @@ func draw_hud():
 		hud.draw_rect(Rect2(Vector2.ZERO, hud.size), Color(0.08, 0.15, 0.12, 0.85))
 		text(Vector2(mid, 130), message, 64)
 		text(Vector2(mid, 220), "ALGERIE  vs  FRANCE", 40)
-		text(Vector2(160, hud.size.y - 25), "Amine : Meshy (CC BY 4.0)", 18)
+		text(Vector2(160, hud.size.y - 25), "Joueurs : Meshy (CC BY 4.0)", 18)
 		hud.draw_rect(stadium_rect(), chalk, false, 4)
 		hud.draw_rect(team_rect(), chalk, false, 4)
+		hud.draw_rect(quality_rect(), chalk, false, 4)
+		text(quality_rect().get_center(), "QUALITE : " + Q_NAMES[quality], 28)
 		text(team_rect().get_center(), "VOIR LES EQUIPES", 32)
 		text(stadium_rect().get_center(), "STADE : " + ["ALGER", "PARIS"][stadium], 36)
 		for i in 3:
@@ -691,6 +804,7 @@ func draw_hud():
 		hud.draw_arc(power_pos(k), 60, 0, TAU, 40, Color("ffd23f") if usable else Color(1, 1, 1, 0.3), 8 if usable else 3)
 		text(power_pos(k), POWERS[0][k], 20)
 		text(power_pos(k) + Vector2(0, 30), "X" if used[0][k] else "%d/%d" % [min(points[0], NEED[k]), NEED[k]], 16)
+	text(Vector2(75, 110), "%d FPS" % Engine.get_frames_per_second(), 20)
 	var o = stick_origin if stick_id >= 0 else Vector2(180, hud.size.y - 180)
 	hud.draw_arc(o, 100, 0, TAU, 48, chalk, 4)
 	hud.draw_circle(o + stick * 100, 40, chalk)
@@ -710,6 +824,10 @@ func _input(e):
 		elif showing:
 			leave_showroom()
 		elif not playing:
+			if quality_rect().has_point(e.position):
+				quality = (quality + 1) % 3
+				apply_quality()
+				return
 			if team_rect().has_point(e.position):
 				showroom()
 				return
@@ -755,10 +873,14 @@ func kickoff(team):
 		for k in ["stun", "slow", "safe", "spin", "dash"]:
 			p[k] = 0.0
 		p.node.rotation = Vector3(0, 0 if p.team == 0 else PI, 0)
+		p["v"] = Vector3.ZERO
 		for l in p.limbs:
 			l.rotation = Vector3.ZERO
 	air = 0.0
 	super_t = 0.0
+	ball_vy = 0.0
+	curl = 0.0
+	cam.rotation_degrees = Vector3(-30, 90, 0)
 	ball.position = Vector3(0, 0.25, 0)
 	vel = Vector3.ZERO
 	owner_p = players[team * 5 + 4]
@@ -773,6 +895,12 @@ func kick(p, target, power):
 	vel = dir.normalized() * power
 	owner_p = null
 	cooldown = 0.25
+	ball_vy = randf_range(2.0, 4.5) if power >= 23 else 0.0
+	curl = randf_range(-0.35, 0.35) if power >= 23 else 0.0
+	if power >= 23:
+		shake = 0.18
+	if power >= 26 and quality > 0:
+		shock(Vector3(ball.position.x, 0.1, ball.position.z))
 
 func mate(p):
 	var best = null
@@ -939,13 +1067,19 @@ func animate(dt):
 			p.limbs[k].rotation = Vector3(legs[k], 0, 0)
 			p.limbs[k + 2].rotation = Vector3(fwd[k], 0, arms[k] * (-1 if k == 0 else 1))
 		i += 1
-	cam.position = cam.position.lerp(Vector3(8, 6, z), min(4 * dt, 1.0))
+	cam.h_offset = 0.0
+	cam.v_offset = 0.0
+	cam.position = cam.position.lerp(Vector3(7.0 + celeb_t * 1.5, 2.5 + celeb_t * 0.8, z + sin(celeb_t) * 4.0), min(4 * dt, 1.0))
+	cam.look_at(Vector3(0, 1.2, z))
 
 func move(p, dir, speed, dt):
 	var n = p.node
 	if p.slow > 0:
 		speed *= 0.4
-	n.position += dir * speed * dt
+	p["v"] = p.get("v", Vector3.ZERO).move_toward(dir * speed, 40.0 * dt)
+	n.position += p["v"] * dt
+	if speed > 9 and quality > 0 and randf() < dt * 10:
+		fx(n.position + Vector3(0, 0.1, 0), Color("b9ab95"), 0.18, 0.35)
 	n.position.x = clamp(n.position.x, -HW + 0.6, HW - 0.6)
 	n.position.z = clamp(n.position.z, -HL + 0.6, HL - 0.6)
 	if dir.length() > 0.1:
@@ -1033,7 +1167,8 @@ func _process(dt):
 		vel = Vector3.ZERO
 	else:
 		ball.position += vel * dt
-		vel *= pow(0.45, dt)
+		vel *= pow(0.45 if ball.position.y < 0.35 else 0.85, dt)
+		vel = vel.rotated(Vector3.UP, curl * dt)
 		if abs(ball.position.x) > HW - 0.45:
 			ball.position.x = sign(ball.position.x) * (HW - 0.45)
 			vel.x = -vel.x
@@ -1059,12 +1194,34 @@ func _process(dt):
 	if owner_p == null:
 		if air > 0:
 			air -= dt
-		ball.position.y = 0.27 + (sin(clamp(1.0 - air, 0.0, 1.0) * PI) * 4.0 if air > 0 else 0.0)
+		if air > 0:
+			ball.position.y = 0.27 + sin(clamp(1.0 - air, 0.0, 1.0) * PI) * 4.0
+		else:
+			ball_vy -= 9.8 * dt
+			ball.position.y += ball_vy * dt
+			if ball.position.y < 0.27:
+				ball.position.y = 0.27
+				ball_vy = -ball_vy * 0.55 if ball_vy < -1.5 else 0.0
 		if super_t > 0:
 			fx(ball.position, Color("0b8f4d") if last_kicker.team == 0 else Color("2f7bff"), 0.35, 0.3)
 	else:
 		air = 0.0
 		super_t = 0.0
 	ring.position = human.node.position + Vector3(0, 0.05, 0)
-	ball.rotate_x(-vel.length() * dt * 2)
+	if vel.length() > 0.2:
+		ball.rotate(vel.normalized().cross(Vector3.DOWN).normalized(), vel.length() * dt / 0.27)
+	# contacts entre joueurs
+	for i in players.size():
+		for j in range(i + 1, players.size()):
+			var a = players[i].node
+			var b = players[j].node
+			var d = b.position - a.position
+			d.y = 0
+			if d.length() < 0.7 and d.length() > 0.01:
+				var push = d.normalized() * (0.7 - d.length()) * 0.5
+				a.position -= push
+				b.position += push
+	shake = move_toward(shake, 0.0, dt * 0.6)
+	cam.h_offset = randf_range(-shake, shake)
+	cam.v_offset = randf_range(-shake, shake)
 	cam.position = cam.position.lerp(Vector3(22 + ball.position.x * 0.5, 13, clamp(ball.position.z, -HL + 11, HL - 11)), min(4 * dt, 1.0))
